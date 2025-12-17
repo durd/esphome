@@ -1,0 +1,264 @@
+esphome:
+  name: esphome-web-eb0e94
+  friendly_name: Livingroom controlpanel
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: "x"
+
+ota:
+  - platform: esphome
+    password: "x"
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  domain: !secret domain
+  # output_power: 15dB
+  power_save_mode: LIGHT
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Livingroom-Controlpanel"
+    password: "x"
+
+captive_portal:
+    
+# my own
+color:
+  - id: yellow
+    red: 100%
+    green: 100%
+    blue: 0%
+
+  - id: red
+    red: 100%
+    green: 0%
+    blue: 0%
+
+  - id: navy
+    red: 0%
+    green: 0%
+    blue: 50%
+
+i2c:
+  sda: 23
+  scl: 22
+  scan: true
+
+spi:
+  clk_pin: 5
+  mosi_pin: 18
+  miso_pin: 19
+
+time:
+  - platform: homeassistant
+    id: homeassistant_time
+    timezone: Europe/Stockholm
+    on_time_sync:
+      - script.execute: time_update
+    on_time:
+      - seconds: 0
+        minutes: '*'
+        then:
+          - script.execute: time_update
+
+output:
+  - platform: ledc
+    pin: 32
+    id: gpio_backlight_pwm
+
+display:
+  - platform: ili9xxx
+    id: CKG
+    model: ILI9488_A
+    #rotation: 180
+    cs_pin: 15
+    dc_pin: 2
+    reset_pin: 4
+    auto_clear_enabled: false
+    invert_colors: false
+    transform:
+      swap_xy: false
+      mirror_x: true
+    dimensions:
+      width: 320
+      height: 480
+      offset_height: 0
+      offset_width: 0
+
+touchscreen:
+  - platform: ft63x6
+    interrupt_pin: 27
+    display: CKG
+    id: touch
+    on_touch:
+      - logger.log:
+          format: Touch %d at (%d, %d)
+          args: [touch.id, touch.x, touch.y]
+    on_release:
+      - if:
+          condition: lvgl.is_paused
+          then:
+            - logger.log: "LVGL resuming"
+            - lvgl.resume:
+            - lvgl.widget.redraw:
+            - light.turn_on: back_light
+
+sensor:
+  - platform: homeassistant
+    entity_id: sensor.sensor_10_temperature
+    id: balcony_temp
+    on_value:
+      - lvgl.label.update:
+          id: temp_text
+          text:
+            format: "Outside: %.1f°C"
+            args: [ 'x' ]
+
+binary_sensor:
+  - platform: lvgl
+    widget: livingroom_button
+    name: Livingroom button
+  - platform: lvgl
+    widget: dining_button
+    name: Dining table button
+  - platform: homeassistant
+    name: "Livingroom Light"
+    id: ha_living_room_ceiling_light
+    entity_id: light.living_room_ceiling_2
+    publish_initial_state: true
+    on_state:
+      then:
+        lvgl.widget.update:
+          id: livingroom_button
+          state:
+            checked: !lambda return x;
+  - platform: homeassistant
+    name: "Kitchen Table Light"
+    id: ha_kitchen_table_light
+    entity_id: light.kitchen_table_2
+    publish_initial_state: true
+    on_state:
+      then:
+        lvgl.widget.update:
+          id: dining_button
+          state:
+            checked: !lambda return x;
+
+# Define a monochromatic, dimmable light for the backlight
+light:
+  - platform: monochromatic
+    output: gpio_backlight_pwm
+    name: "Display Backlight"
+    id: back_light
+    restore_mode: ALWAYS_ON
+
+script:
+  - id: time_update
+    then:
+      - lvgl.label.update:
+          id: time_text
+          text:
+            time_format: "%a %Y-%m-%d %H:%M"
+
+lvgl:
+  log_level: INFO
+  color_depth: 16
+  bg_color: 0x000000
+  border_width: 0
+  outline_width: 0
+  shadow_width: 0
+  text_font: unscii_16
+  align: center
+  on_idle:
+    #timeout: !lambda "return (id(display_timeout).state * 1000);"
+    timeout: !lambda "return (10 * 1000);"
+    then:
+      - logger.log: "LVGL is idle"
+      - light.turn_off: back_light
+      - lvgl.pause:
+  theme:
+    button:
+      text_font: montserrat_24
+      scroll_on_focus: true
+      radius: 25
+      width: 150
+      height: 97
+      pad_left: 10px
+      pad_top: 10px
+      pad_bottom: 10px
+      pad_right: 10px
+      shadow_width: 0
+      border_width: 1
+      border_color: 0xFFFFFF
+      bg_color: 0x000000
+      text_color: 0xFFFFFF
+      checked:
+        bg_color: 0xFFFFFF
+        text_color: 0x000000
+  pages:
+    - id: main_page
+      widgets:
+        - label:
+            id: temp_text
+            text_font: montserrat_14
+            text: "-.-°C"
+            align: bottom_left
+            #x: 10
+            #y: -10
+            #text_align: right
+            text_color: 0xFFFFFF
+        - label:
+            id: time_text
+            text_font: montserrat_14
+            text:
+              time_format: "%a %Y-%m-%d %H:%M"
+            align: bottom_right
+            #x: 10
+            #y: -10
+            #text_align: right
+            text_color: 0xFFFFFF
+        - button: # Button
+            id: livingroom_button
+            height: 100
+            width: 140
+            x: 10
+            y: 20
+            align: TOP_LEFT
+            checkable: true
+            widgets:
+            - label:
+                align: center
+                text: "Livingroom"
+            on_short_click:
+              - homeassistant.action:
+                  action: light.toggle
+                  data:
+                    entity_id: light.living_room_ceiling_2
+        - button: # Button
+            id: dining_button
+            height: 100
+            width: 140
+            x: 170
+            y: 20
+            align: TOP_LEFT
+            checkable: true
+            widgets:
+            - label:
+                align: center
+                text: "Dining"
+            on_short_click:
+              - homeassistant.service:
+                  service: light.toggle
+                  data:
+                    entity_id: light.kitchen_table_2
